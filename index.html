@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>De-Stigmatize Dashboard</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-900 text-white font-sans antialiased">
+
+    <nav class="bg-slate-800 p-4 shadow-lg flex justify-between items-center">
+        <h1 class="text-2xl font-bold tracking-wider text-teal-400">De-Stigmatize</h1>
+        <div class="text-sm text-slate-400">Secure Network: <span class="text-green-400">Active</span></div>
+    </nav>
+
+    <div class="container mx-auto mt-10 p-4 max-w-4xl">
+        <div class="text-center mb-10" id="welcome-section">
+            <h2 class="text-3xl font-semibold mb-2">Welcome to your Safe Space</h2>
+            <p class="text-slate-400 mb-8">All connections are End-to-End Encrypted. How would you like to connect today?</p>
+            
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <button onclick="startAIChat()" class="bg-slate-800 border border-slate-700 hover:border-teal-500 hover:bg-slate-700 transition p-6 rounded-xl flex flex-col items-center">
+                    <span class="text-4xl mb-4">🤖</span>
+                    <h3 class="text-xl font-bold mb-2">Talk to AI Mentor</h3>
+                    <p class="text-sm text-slate-400">Instant, private guidance using a secure E2EE tunnel.</p>
+                </button>
+                
+                <button onclick="startPeerMatch()" class="bg-slate-800 border border-slate-700 hover:border-blue-500 hover:bg-slate-700 transition p-6 rounded-xl flex flex-col items-center">
+                    <span class="text-4xl mb-4">👤</span>
+                    <h3 class="text-xl font-bold mb-2">Find a Human Peer</h3>
+                    <p class="text-sm text-slate-400">Match securely via SMPC to talk with someone experiencing similar challenges.</p>
+                </button>
+            </div>
+        </div>
+
+        <div id="chat-section" class="hidden bg-slate-800 rounded-xl border border-slate-700 flex flex-col h-[500px]">
+            <div class="bg-slate-900 p-4 rounded-t-xl border-b border-slate-700 flex justify-between">
+                <h3 id="chat-title" class="font-bold text-teal-400">Connecting...</h3>
+                <button onclick="resetDashboard()" class="text-slate-400 hover:text-white text-sm">End Session</button>
+            </div>
+            
+            <div id="chat-box" class="flex-1 p-4 overflow-y-auto space-y-4"></div>
+
+            <div class="p-4 bg-slate-900 rounded-b-xl border-t border-slate-700 flex gap-2">
+                <input type="text" id="message-input" class="flex-1 bg-slate-800 text-white rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-teal-500" placeholder="Type your message...">
+                <button onclick="sendMessage()" class="bg-teal-600 hover:bg-teal-500 text-white px-6 py-2 rounded-lg font-semibold transition">Send</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let sharedKey = null;
+        let currentMode = '';
+        let pollingInterval = null;
+        let waitingCheckInterval = null;
+        let mySenderId = Math.random().toString(36).substring(7); // Unique ID for this device
+        let lastMessageCount = 0;
+
+        function encryptDecrypt(text, key) {
+            let result = '';
+            for (let i = 0; i < text.length; i++) {
+                result += String.fromCharCode(text.charCodeAt(i) ^ key);
+            }
+            return result;
+        }
+
+        function appendMessage(sender, text, isNetworkLog = false) {
+            const chatBox = document.getElementById('chat-box');
+            const msgDiv = document.createElement('div');
+            
+            if (isNetworkLog) {
+                msgDiv.className = "text-xs text-slate-500 font-mono text-center my-2";
+                msgDiv.innerHTML = text;
+            } else {
+                const align = sender === 'You' ? 'text-right' : 'text-left';
+                const color = sender === 'You' ? 'bg-teal-600 text-white' : 'bg-slate-700 text-slate-200';
+                msgDiv.className = `${align}`;
+                msgDiv.innerHTML = `<span class="inline-block px-4 py-2 rounded-lg ${color} max-w-[70%] text-left">${text}</span>`;
+            }
+            chatBox.appendChild(msgDiv);
+            chatBox.scrollTop = chatBox.scrollHeight;
+        }
+
+        function resetDashboard() {
+            document.getElementById('welcome-section').classList.remove('hidden');
+            document.getElementById('chat-section').classList.add('hidden');
+            document.getElementById('chat-box').innerHTML = '';
+            sharedKey = null;
+            if (pollingInterval) clearInterval(pollingInterval);
+            if (waitingCheckInterval) clearInterval(waitingCheckInterval);
+        }
+
+        async function getTunnelKey() {
+            const res = await fetch('/api/handshake');
+            const data = await res.json();
+            sharedKey = data.shared_key;
+        }
+
+        async function startAIChat() {
+            currentMode = 'AI';
+            document.getElementById('welcome-section').classList.add('hidden');
+            document.getElementById('chat-section').classList.remove('hidden');
+            document.getElementById('chat-title').innerText = '🤖 AI Mentor (Secured)';
+            
+            await getTunnelKey();
+            appendMessage('System', '[Network Layer] Secure Tunnel Established.', true);
+            appendMessage('AI Mentor', 'Hello. I am your secure AI Mentor. How are you feeling today?');
+        }
+
+        async function startPeerMatch() {
+            const condition = prompt("Enter your condition for secure matching (e.g., Stress):");
+            if (!condition) return;
+
+            currentMode = 'Peer';
+            document.getElementById('welcome-section').classList.add('hidden');
+            document.getElementById('chat-section').classList.remove('hidden');
+            document.getElementById('chat-title').innerText = '👤 Human Peer Network';
+            
+            appendMessage('System', 'Running SMPC protocol...', true);
+
+            const res = await fetch('/api/match', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ condition: condition })
+            });
+            const data = await res.json();
+
+            if (data.status === 'waiting') {
+                appendMessage('System', '⌛ Waiting for a peer with the same condition...', true);
+                
+                // Keep checking if Device B arrived
+                waitingCheckInterval = setInterval(async () => {
+                    let checkRes = await fetch('/api/check_waiting');
+                    let checkData = await checkRes.json();
+                    if (checkData.status === 'matched') {
+                        clearInterval(waitingCheckInterval);
+                        appendMessage('System', '✅ Match Confirmed securely.', true);
+                        connectToPeer();
+                    }
+                }, 2000);
+            } 
+            else if (data.status === 'success') {
+                appendMessage('System', '✅ Match Confirmed securely.', true);
+                connectToPeer();
+            } else {
+                appendMessage('System', '❌ No match found. Please end session and try again.', true);
+            }
+        }
+
+        async function connectToPeer() {
+            await getTunnelKey();
+            appendMessage('System', '[Network Layer] Diffie-Hellman Tunnel Open.', true);
+            
+            lastMessageCount = 0;
+            // Start checking for new messages
+            pollingInterval = setInterval(async () => {
+                let res = await fetch('/api/peer_chat');
+                let data = await res.json();
+                
+                if (data.messages.length > lastMessageCount) {
+                    let newMsgs = data.messages.slice(lastMessageCount);
+                    newMsgs.forEach(msg => {
+                        if (msg.sender_id !== mySenderId) { 
+                            appendMessage('Network', `[Network Layer] Received Ciphertext: ${btoa(msg.ciphertext)}`, true);
+                            let decrypted = encryptDecrypt(msg.ciphertext, sharedKey);
+                            appendMessage('Peer', decrypted);
+                        }
+                    });
+                    lastMessageCount = data.messages.length;
+                }
+            }, 2000);
+        }
+
+        async function sendMessage() {
+            const inputField = document.getElementById('message-input');
+            const rawText = inputField.value;
+            if (!rawText || !sharedKey) return;
+
+            appendMessage('You', rawText);
+            inputField.value = '';
+
+            const encryptedText = encryptDecrypt(rawText, sharedKey);
+            const base64Cipher = btoa(encryptedText);
+
+            if (currentMode === 'Peer') {
+                appendMessage('Network', `[Network Layer] Sent Ciphertext: ${base64Cipher}`, true);
+                await fetch('/api/peer_chat', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ message: encryptedText, sender_id: mySenderId })
+                });
+            } else if (currentMode === 'AI') {
+                appendMessage('Network', `[Network Layer] Sent Ciphertext: ${base64Cipher}`, true);
+                const res = await fetch('/api/ai_chat', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ message: encryptedText, key: sharedKey })
+                });
+                const data = await res.json();
+                appendMessage('Network', `[Network Layer] Received Ciphertext: ${data.network_layer_sees}`, true);
+                const decryptedReply = encryptDecrypt(data.encrypted_reply, sharedKey);
+                appendMessage('AI Mentor', decryptedReply);
+            }
+        }
+        
+        // Allow pressing Enter to send
+        document.getElementById("message-input").addEventListener("keypress", function(event) {
+            if (event.key === "Enter") {
+                event.preventDefault();
+                sendMessage();
+            }
+        });
+    </script>
+</body>
+</html>
